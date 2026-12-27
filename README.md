@@ -1,6 +1,6 @@
 # mcu-pin-solver
 
-A data-driven **C++ AST + Z3 MaxSMT pre-build hardware pin validator** for PlatformIO and standalone CLI workflows (neuro-symbolic / LLM-Modulo architecture).
+A data-driven **C++ AST + MaxSMT pre-build hardware pin validator** (Tree-Sitter + Z3) for PlatformIO and standalone CLI workflows (neuro-symbolic / LLM-Modulo architecture).
 
 Before the C++ compiler runs, `mcu-pin-solver` parses your C/C++ project into a **Tree-Sitter Abstract Syntax Tree (AST)**, checks every pin assignment against declarative JSON hardware rules, stops invalid builds (`INVALID`), and computes a minimal-invasive pin reassignment using **Z3 MaxSMT** (`SAT` if repairable, `UNSAT` if provably unsolvable).
 
