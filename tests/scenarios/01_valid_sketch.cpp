@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
-// SCENARIO 1: Completely valid pin assignment for ESP32-C3 (expected: SAT)
+// SCENARIO 1: Completely valid pin assignment for ESP32-C3 (expected: VALID)
 #define STATUS_LED 3         // Valid normal GPIO (non-strapping)
 const int LIGHT_SENSOR = 0;  // Valid ADC1 pin (compatible with active Wi-Fi)
 const int RELAY_PIN = 10;    // Valid standard GPIO

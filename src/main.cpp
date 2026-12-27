@@ -1,8 +1,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
-// Live ESP32-C3 demo sketch (Z3 status: SAT)
-// Test UNSAT blocking by changing STATUS_LED to 12 (SPI flash) or SOIL_SENSOR to 5 (ADC2 + Wi-Fi).
+// Live ESP32-C3 demo sketch (expected: VALID, with 1 strapping warning on GPIO 8)
+// Test INVALID blocking by changing STATUS_LED to 12 (SPI flash) or SOIL_SENSOR to 5 (ADC2 + Wi-Fi).
 #define STATUS_LED 8
 const int SOIL_SENSOR = 1;
 const int RELAY_PIN = 4;
@@ -25,7 +25,7 @@ void setup() {
     WiFi.softAP(HOTSPOT_NAME, HOTSPOT_PASS);
 
     Serial.println("\n=======================================================");
-    Serial.println(" MCU-VALIDATOR PIPELINE ACTIVE (Z3 Check: SAT)");
+    Serial.println(" MCU-VALIDATOR PIPELINE ACTIVE (Validation: VALID)");
     Serial.print(" Wi-Fi Hotspot Started : ");
     Serial.println(HOTSPOT_NAME);
     Serial.print(" Hotspot IP Address    : ");

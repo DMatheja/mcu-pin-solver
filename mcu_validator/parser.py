@@ -71,10 +71,11 @@ class PinRequest:
 
 @dataclass(frozen=True)
 class ParsedProject:
-    """Complete parser output handed to the solver."""
+    """Complete parser output handed to the solver (immutable IR in RAM)."""
 
     requests: tuple[PinRequest, ...]
     active_resources: tuple[str, ...]
+    unresolved_expressions: tuple[str, ...] = ()  # Non-static pin args (e.g. pins[i + 1])
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,8 @@ class _SourceScan:
     bus_by_name: dict[str, set[str]] = field(default_factory=dict)
     bus_by_file_and_name: dict[tuple[Path, str], set[str]] = field(default_factory=dict)
     literal_uses: list[_LiteralPinUse] = field(default_factory=list)
+    identifier_calls: list[tuple[str, str, str]] = field(default_factory=list)
+    dynamic_calls: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +137,12 @@ def parse_cpp(
     scan = _scan_files(files)
     requests = _build_pin_requests(scan)
     active_resources = _detect_active_resources(scan.called_functions, board)
-    return ParsedProject(requests=requests, active_resources=active_resources)
+    unresolved = _collect_unresolved_expressions(scan)
+    return ParsedProject(
+        requests=requests,
+        active_resources=active_resources,
+        unresolved_expressions=unresolved,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +305,7 @@ def _record_call(
 ) -> None:
     """Record a function call and tag its pin arguments with capabilities and bus roles."""
     scan.called_functions.add(fn_name)
+    loc = f"{file_path.name}:{line}"
     for cap, bus_group, arg in _pin_args_for_call(fn_name, args):
         if arg.type == "identifier":
             ident = _text(arg).strip()
@@ -305,11 +314,17 @@ def _record_call(
             if bus_group is not None:
                 scan.bus_by_name.setdefault(ident, set()).add(bus_group)
                 scan.bus_by_file_and_name.setdefault((file_path, ident), set()).add(bus_group)
+            scan.identifier_calls.append((fn_name, ident, loc))
         elif arg.type == "number_literal":
             pin = _parse_uint(_text(arg))
             if pin is not None:
-                loc = f"{file_path.name}:{line}"
                 scan.literal_uses.append(_LiteralPinUse(pin, cap, bus_group, loc))
+        else:
+            # Dynamic runtime expression (e.g. `pins[i + 1]`, `base + offset`, `getPin()`):
+            # cannot be resolved statically — record explicitly instead of silently ignoring.
+            expr_text = " ".join(_text(arg).split())
+            if expr_text:
+                scan.dynamic_calls.append((fn_name, expr_text, loc))
 
 
 def _pin_args_for_call(
@@ -499,6 +514,35 @@ def _detect_active_resources(
         for resource, patterns in board.resource_triggers.items()
         if any(fn == pat or fn.endswith("." + pat) for pat in patterns for fn in called_functions)
     )
+
+
+def _collect_unresolved_expressions(scan: _SourceScan) -> tuple[str, ...]:
+    """Report pin arguments that cannot be resolved statically (prevents silent false negatives)."""
+    defined_names = {defn.raw_name for defn in scan.definitions}
+    seen: set[tuple[str, str, str]] = set()
+    messages: list[str] = []
+
+    for fn_name, expr_text, loc in scan.dynamic_calls:
+        key = (fn_name, expr_text, loc)
+        if key not in seen:
+            seen.add(key)
+            messages.append(
+                f"Unresolved dynamic pin expression '{expr_text}' in {fn_name}() ({loc}): "
+                "cannot be verified statically."
+            )
+
+    for fn_name, ident, loc in scan.identifier_calls:
+        if ident in defined_names:
+            continue
+        key = (fn_name, ident, loc)
+        if key not in seen:
+            seen.add(key)
+            messages.append(
+                f"Unresolved pin identifier '{ident}' in {fn_name}() ({loc}): "
+                "not defined as a top-level static integer constant."
+            )
+
+    return tuple(messages)
 
 
 # ---------------------------------------------------------------------------

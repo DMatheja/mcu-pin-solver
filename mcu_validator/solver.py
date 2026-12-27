@@ -30,7 +30,7 @@ class ValidationResult:
     """Final result returned by `validate()`."""
 
     is_valid: bool
-    conflicts: tuple[str, ...]      # Human-readable conflict messages (empty when SAT)
+    conflicts: tuple[str, ...]      # Human-readable conflict messages (empty when valid)
     suggested_pins: dict[str, int]  # Signal name -> verified GPIO number
     repair_possible: bool = True    # False only when no valid assignment fits on this MCU
     warnings: tuple[str, ...] = ()  # Non-blocking hardware advisories (e.g. strapping pins)
@@ -61,7 +61,10 @@ def validate(project: ParsedProject, board: BoardSpec) -> ValidationResult:
 
     if not conflicts:
         kept = {req.name: req.pin for req in project.requests}
-        warnings = _find_strapping_warnings(project.requests, board, restrictions)
+        warnings = [
+            *_find_strapping_warnings(project.requests, board, restrictions),
+            *project.unresolved_expressions,
+        ]
         return ValidationResult(
             is_valid=True,
             conflicts=(),
@@ -70,12 +73,15 @@ def validate(project: ParsedProject, board: BoardSpec) -> ValidationResult:
         )
 
     suggested = _solve_reassignment(project.requests, board, restrictions)
-    warnings = _find_strapping_warnings(
-        project.requests,
-        board,
-        restrictions,
-        assigned_pins=suggested,
-    )
+    warnings = [
+        *_find_strapping_warnings(
+            project.requests,
+            board,
+            restrictions,
+            assigned_pins=suggested,
+        ),
+        *project.unresolved_expressions,
+    ]
     return ValidationResult(
         is_valid=False,
         conflicts=tuple(conflicts),

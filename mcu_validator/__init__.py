@@ -4,7 +4,7 @@ from .board import BoardSpec, ConflictRule, PinSpec, list_boards, load_board
 from .parser import ParsedProject, PinRequest, parse_cpp
 from .solver import ValidationResult, validate
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "__version__",

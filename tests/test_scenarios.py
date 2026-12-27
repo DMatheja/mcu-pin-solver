@@ -55,7 +55,7 @@ class ScenarioTests(unittest.TestCase):
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT_DIR), env.get("PYTHONPATH")]))
 
-        for cpp_path, board_id, expect_sat in self.SCENARIOS:
+        for cpp_path, board_id, expect_valid in self.SCENARIOS:
             with self.subTest(path=cpp_path.name, board=board_id):
                 proc = subprocess.run(
                     [sys.executable, "-m", "mcu_validator.cli", str(cpp_path), board_id],
@@ -65,15 +65,15 @@ class ScenarioTests(unittest.TestCase):
                     text=True,
                     encoding="utf-8",
                 )
-                actual_sat = proc.returncode == 0
+                actual_valid = proc.returncode == 0
                 self.assertEqual(
-                    actual_sat,
-                    expect_sat,
+                    actual_valid,
+                    expect_valid,
                     msg=f"CLI output:\n{proc.stdout}\n{proc.stderr}",
                 )
 
-                # Every UNSAT scenario with a repair must become SAT after applying Z3's suggestion.
-                if not expect_sat:
+                # Every repairable INVALID scenario must become VALID after applying the fix.
+                if not expect_valid:
                     board = load_board(board_id)
                     project = parse_cpp(cpp_path, board)
                     result = validate(project, board)

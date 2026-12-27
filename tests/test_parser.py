@@ -217,6 +217,26 @@ class ParserTests(unittest.TestCase):
             self.assertFalse(result.is_valid)
             self.assertTrue(any("board_pins.h:1" in c for c in result.conflicts))
 
+    def test_warns_explicitly_on_unresolved_dynamic_pin_expressions(self) -> None:
+        code = """
+        const int LED_PIN = 3;
+        void setup() {
+            int pins[] = {12, 13};
+            int i = 0;
+            pinMode(LED_PIN, OUTPUT);
+            pinMode(pins[i + 1], OUTPUT);
+            analogRead(base + offset);
+            digitalWrite(dynamic_pin, HIGH);
+        }
+        """
+        _, project, result = self._parse_snippet(code)
+        self.assertTrue(result.is_valid)
+        self.assertEqual([r.name for r in project.requests], ["LED_PIN"])
+        self.assertEqual(len(project.unresolved_expressions), 3)
+        self.assertTrue(any("pins[i + 1]" in w for w in result.warnings))
+        self.assertTrue(any("base + offset" in w for w in result.warnings))
+        self.assertTrue(any("dynamic_pin" in w for w in result.warnings))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

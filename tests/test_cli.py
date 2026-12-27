@@ -98,7 +98,7 @@ class CliTests(unittest.TestCase):
     def test_prints_non_blocking_strapping_warning_and_exits_zero(self) -> None:
         proc = _run_cli("src/main.cpp", "esp32-c3")
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn("RESULT: SAT (All pins valid, with 1 hardware warning.)", proc.stdout)
+        self.assertIn("RESULT: VALID (All pins valid, with 1 hardware warning.)", proc.stdout)
         self.assertIn("Warnings (non-blocking):", proc.stdout)
         self.assertIn("STATUS_LED (GPIO 8", proc.stdout)
         self.assertIn("Strapping pin", proc.stdout)
@@ -106,8 +106,77 @@ class CliTests(unittest.TestCase):
     def test_omits_warnings_section_when_no_strapping_pins_used(self) -> None:
         proc = _run_cli("tests/scenarios/01_valid_sketch.cpp", "esp32-c3")
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertIn("RESULT: VALID", proc.stdout)
         self.assertIn("No hardware conflicts detected.", proc.stdout)
         self.assertNotIn("Warnings (non-blocking):", proc.stdout)
+
+    def test_neutral_invalid_repairable_report_format(self) -> None:
+        proc = _run_cli("tests/scenarios/00_flash_and_wifi_conflict.cpp", "esp32-c3")
+        self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
+        self.assertIn("RESULT: INVALID — Repairable (Z3 MaxSMT: SAT)", proc.stdout)
+        self.assertIn("Conflicts:", proc.stdout)
+        self.assertIn("Z3 Verified Repair (minimal changes):", proc.stdout)
+        self.assertNotIn("COPY THIS PROMPT BACK TO YOUR AI", proc.stdout)
+
+    def test_json_output_for_valid_and_repairable_invalid(self) -> None:
+        proc_valid = _run_cli("tests/scenarios/01_valid_sketch.cpp", "esp32-c3", "--json")
+        self.assertEqual(proc_valid.returncode, 0, msg=proc_valid.stderr)
+        data_valid = json.loads(proc_valid.stdout)
+        self.assertEqual(data_valid["status"], "VALID")
+        self.assertEqual(data_valid["repair_status"], "NOT_NEEDED")
+        self.assertTrue(data_valid["is_valid"])
+        self.assertEqual(data_valid["conflicts"], [])
+        self.assertEqual(data_valid["changes"], [])
+
+        proc_invalid = _run_cli(
+            "tests/scenarios/00_flash_and_wifi_conflict.cpp", "esp32-c3", "--json"
+        )
+        self.assertEqual(proc_invalid.returncode, 1, msg=proc_invalid.stderr)
+        data_invalid = json.loads(proc_invalid.stdout)
+        self.assertEqual(data_invalid["status"], "INVALID")
+        self.assertEqual(data_invalid["repair_status"], "SAT")
+        self.assertFalse(data_invalid["is_valid"])
+        self.assertTrue(data_invalid["repair_possible"])
+        self.assertEqual(len(data_invalid["conflicts"]), 2)
+        changed_names = {c["name"] for c in data_invalid["changes"]}
+        self.assertEqual(changed_names, {"STATUS_LED", "SOIL_SENSOR"})
+        self.assertEqual(data_invalid["suggested_pins"]["RELAY_PIN"], 4)
+
+    def test_unsolvable_invalid_report_for_text_and_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sketch = Path(tmp) / "too_many_adc.cpp"
+            sketch.write_text(
+                "\n".join([
+                    *(f"const int S{i} = {i};" for i in range(6)),
+                    'void setup() { WiFi.begin("a", "b"); }',
+                    "void loop() { " + " ".join(f"analogRead(S{i});" for i in range(6)) + " }",
+                ]),
+                encoding="utf-8",
+            )
+            proc_text = _run_cli(str(sketch), "esp32-c3")
+            self.assertEqual(proc_text.returncode, 1, msg=proc_text.stderr)
+            self.assertIn("RESULT: INVALID — Unsolvable (Z3 MaxSMT: UNSAT)", proc_text.stdout)
+
+            proc_json = _run_cli(str(sketch), "esp32-c3", "--json")
+            self.assertEqual(proc_json.returncode, 1, msg=proc_json.stderr)
+            data = json.loads(proc_json.stdout)
+            self.assertEqual(data["status"], "INVALID")
+            self.assertEqual(data["repair_status"], "UNSAT")
+            self.assertFalse(data["repair_possible"])
+            self.assertEqual(data["suggested_pins"], {})
+            self.assertEqual(data["changes"], [])
+
+    def test_reports_unresolved_dynamic_pin_warning_in_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sketch = Path(tmp) / "dynamic.cpp"
+            sketch.write_text(
+                "void setup() { int pins[] = {12}; int i = 0; pinMode(pins[i], OUTPUT); }\n",
+                encoding="utf-8",
+            )
+            proc = _run_cli(str(sketch), "esp32-c3")
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            self.assertIn("Warnings (non-blocking):", proc.stdout)
+            self.assertIn("pins[i]", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 # mcu-pin-solver
 
-A data-driven **C++ AST + Z3 SMT hardware pin validator** (LLM-Modulo) for PlatformIO and standalone CLI workflows.
+A data-driven **C++ AST + Z3 MaxSMT pre-build hardware pin validator** for PlatformIO and standalone CLI workflows (neuro-symbolic / LLM-Modulo architecture).
 
-Before the C++ compiler runs, `mcu-pin-solver` parses your C/C++ project into a **Tree-Sitter Abstract Syntax Tree (AST)**, checks every pin assignment against declarative JSON hardware rules, stops invalid builds (`UNSAT`), and computes a minimal-invasive pin reassignment using **Z3 MaxSMT**.
+Before the C++ compiler runs, `mcu-pin-solver` parses your C/C++ project into a **Tree-Sitter Abstract Syntax Tree (AST)**, checks every pin assignment against declarative JSON hardware rules, stops invalid builds (`INVALID`), and computes a minimal-invasive pin reassignment using **Z3 MaxSMT** (`SAT` if repairable, `UNSAT` if provably unsolvable).
 
 Because all chip-specific hardware knowledge lives in `mcu_validator/boards/*.json`, adding a new microcontroller requires zero Python changes.
 
@@ -28,7 +28,7 @@ If you are new to this repository, read the 4 modules in `mcu_validator/` in thi
                                   │
                                   ▼
                             4. cli.py  ◄──  pio_hook.py (PlatformIO pre-build)
-                   (Report + LLM-Modulo repair prompt)
+                   (Neutral Report / --json + Z3 Repair)
 ```
 
 1. **`mcu_validator/board.py`** — Loads and validates a chip's JSON rulebook (`BoardSpec`, `PinSpec`, `ConflictRule`).
@@ -37,7 +37,7 @@ If you are new to this repository, read the 4 modules in `mcu_validator/` in thi
    - Keep already-valid original pins unchanged (weight `1000`)
    - Avoid boot/strapping pins (weight `20`)
    - Preserve scarce ADC/USB pins when a plain GPIO is enough (weight `5`)
-4. **`mcu_validator/cli.py`** — CLI entrypoint (`mcu-validate` / `python -m mcu_validator.cli`) that prints the validation summary and copy-paste LLM-Modulo repair prompt.
+4. **`mcu_validator/cli.py`** — Model- and agent-agnostic CLI entrypoint (`mcu-validate` / `python -m mcu_validator.cli`) that prints a neutral text report or structured `--json` output with deterministic exit codes (`0=VALID`, `1=INVALID`, `2=config error`).
 
 `pio_hook.py` connects this CLI to PlatformIO as a pre-build SCons hook.
 
@@ -57,7 +57,7 @@ build_flags =
     -DARDUINO_USB_MODE=1
     -DARDUINO_USB_CDC_ON_BOOT=1
 lib_deps =
-    dmatheja/mcu-pin-solver@^0.2.0
+    dmatheja/mcu-pin-solver@^0.3.0
 extra_scripts = pre:.pio/libdeps/$PIOENV/mcu-pin-solver/pio_hook.py
 ```
 
@@ -90,6 +90,7 @@ Useful options:
 
 ```bash
 mcu-validate path/to/sketch.cpp esp32-s3           # Validate a single file
+mcu-validate src esp32-c3 --json                   # Emit machine-readable JSON for coding agents / CI
 mcu-validate src ./my_custom_board.json            # Use a custom board JSON file directly
 mcu-validate src esp32-c3 --boards-dir ./boards    # Load boards from a custom folder
 mcu-validate firmware esp32-c3 --include-dir inc   # Include an extra header directory
@@ -102,6 +103,18 @@ python -m unittest discover -s tests -v
 # or:
 python tests/run_tests.py
 ```
+
+### Status Outputs & Non-Blocking Warnings
+
+| Output | JSON `status` / `repair_status` | Exit Code | Meaning |
+| :--- | :--- | :---: | :--- |
+| `RESULT: VALID (...)` | `VALID` / `NOT_NEEDED` | `0` | All statically resolved pins comply with the board profile (Z3 is not started). |
+| `RESULT: INVALID — Repairable (Z3 MaxSMT: SAT)` | `INVALID` / `SAT` | `1` | Conflict in the current code; Z3 computed a minimal-invasive verified reassignment. |
+| `RESULT: INVALID — Unsolvable (Z3 MaxSMT: UNSAT)` | `INVALID` / `UNSAT` | `1` | No valid pin assignment exists on this MCU under the requested constraints. |
+
+Non-blocking advisories (`Warnings (non-blocking):`) keep exit code `0` for valid designs and surface:
+- **Boot/strapping pins** (e.g. ESP32-C3 GPIO `2, 8, 9`), and
+- **Unresolved dynamic pin expressions** (e.g. `pins[i + 1]` or `base + offset`) that cannot be verified statically.
 
 ---
 

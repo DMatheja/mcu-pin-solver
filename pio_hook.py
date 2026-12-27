@@ -89,4 +89,4 @@ if not env.get("_MCU_VALIDATOR_RAN"):
         )
         env.Exit(1)
 
-    print("\n>>> [MCU-Validator] Hardware validation passed (SAT). Starting compiler...\n")
+    print("\n>>> [MCU-Validator] Hardware validation passed (VALID). Starting compiler...\n")

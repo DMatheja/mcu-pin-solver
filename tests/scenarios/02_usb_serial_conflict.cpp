@@ -1,6 +1,6 @@
 #include <Arduino.h>
 
-// SCENARIO 2: USB-Serial blocks GPIO 18 and 19 on ESP32-C3 (expected: UNSAT)
+// SCENARIO 2: USB-Serial blocks GPIO 18 and 19 on ESP32-C3 (expected: INVALID, Z3 Repair: SAT)
 #define STEP_PIN 18          // Error: GPIO 18 is USB D- (conflicts with Serial.begin)
 #define DIR_PIN 19           // Error: GPIO 19 is USB D+ (conflicts with Serial.begin)
 const int ENABLE_PIN = 6;    // Valid free GPIO (should be preserved by Z3)

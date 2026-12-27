@@ -1,12 +1,14 @@
-"""Command-line interface and LLM-Modulo repair report formatter.
+"""Command-line interface and structured repair report formatter.
 
-Entry point for humans (`mcu-validate` / `python -m mcu_validator.cli`), CI tests,
-and PlatformIO (`pio_hook.py`). Ties together `board.py`, `parser.py`, and `solver.py`.
+Entry point for humans (`mcu-validate` / `python -m mcu_validator.cli`), coding agents
+(`--json` or plain text), CI tests, and PlatformIO (`pio_hook.py`).
+Ties together `board.py`, `parser.py`, and `solver.py`.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,8 +23,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     """CLI entry point: parse arguments, validate pins, print the report, and exit.
 
     Exit codes:
-        0 = SAT (all pins valid)
-        1 = UNSAT (hardware conflict detected — stops PlatformIO builds)
+        0 = VALID (all statically resolved pins valid)
+        1 = INVALID (hardware conflict detected — stops PlatformIO builds)
         2 = Input or configuration error (missing path, unknown board, invalid board JSON)
     """
     args = _parse_args(argv)
@@ -30,7 +32,10 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     if args.list_boards:
         boards = list_boards(boards_dir)
-        print("Available boards:", ", ".join(boards) if boards else "none")
+        if args.json:
+            print(json.dumps({"boards": list(boards)}, indent=2))
+        else:
+            print("Available boards:", ", ".join(boards) if boards else "none")
         sys.exit(0)
 
     try:
@@ -39,9 +44,13 @@ def main(argv: Sequence[str] | None = None) -> None:
             args.board,
             boards_dir=boards_dir,
             include_dirs=args.include_dir,
+            as_json=args.json,
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        if args.json:
+            print(json.dumps({"status": "ERROR", "error": str(exc)}, indent=2), file=sys.stderr)
+        else:
+            print(f"Error: {exc}", file=sys.stderr)
         sys.exit(2)
 
     print(report)
@@ -54,12 +63,60 @@ def validate_path(
     *,
     boards_dir: Path = BOARDS_DIR,
     include_dirs: Sequence[str | Path] = (),
+    as_json: bool = False,
 ) -> tuple[ValidationResult, str]:
     """Run the full 4-stage validation pipeline on a file or project folder."""
     board = load_board(board_id, boards_dir=boards_dir)
     project = parse_cpp(target, board, include_dirs=include_dirs)
     result = validate(project, board)
+    if as_json:
+        return result, format_json_report(target, board, project, result)
     return result, format_report(target, board, project, result)
+
+
+def format_json_report(
+    target: str | Path,
+    board: BoardSpec,
+    project: ParsedProject,
+    result: ValidationResult,
+) -> str:
+    """Format a validation result as deterministic machine-readable JSON for agents and CI."""
+    changes = [
+        {"name": req.name, "from": req.pin, "to": result.suggested_pins[req.name]}
+        for req in project.requests
+        if result.repair_possible
+        and req.name in result.suggested_pins
+        and result.suggested_pins[req.name] != req.pin
+    ]
+    repair_status = (
+        "NOT_NEEDED"
+        if result.is_valid
+        else ("SAT" if result.repair_possible else "UNSAT")
+    )
+    payload = {
+        "target": str(target),
+        "mcu": board.mcu,
+        "status": "VALID" if result.is_valid else "INVALID",
+        "repair_status": repair_status,
+        "is_valid": result.is_valid,
+        "repair_possible": result.repair_possible,
+        "active_modules": list(project.active_resources),
+        "checked_pins": [
+            {
+                "name": req.name,
+                "pin": req.pin,
+                "capabilities": sorted(req.capabilities),
+                "bus_group": req.bus_group,
+                "location": req.location,
+            }
+            for req in project.requests
+        ],
+        "conflicts": list(result.conflicts),
+        "warnings": list(result.warnings),
+        "suggested_pins": result.suggested_pins,
+        "changes": changes,
+    }
+    return json.dumps(payload, indent=2)
 
 
 def format_report(
@@ -68,7 +125,7 @@ def format_report(
     project: ParsedProject,
     result: ValidationResult,
 ) -> str:
-    """Format a validation result as a terminal banner (plus LLM repair prompt on UNSAT)."""
+    """Format a neutral, structured validation report readable by humans and coding agents."""
     modules = ", ".join(project.active_resources) if project.active_resources else "none"
     pin_summary = _format_pin_summary(project)
     lines = [
@@ -82,32 +139,34 @@ def format_report(
     if result.is_valid:
         if not project.requests:
             lines.append(
-                " RESULT: SAT (Warning: 0 pin assignments were detected in the scanned files.)"
+                " RESULT: VALID (Warning: 0 pin assignments were detected in the scanned files.)"
             )
+            lines.extend(_format_warning_section(result.warnings))
         elif result.warnings:
             count = len(result.warnings)
             noun = "warning" if count == 1 else "warnings"
-            lines.append(f" RESULT: SAT (All pins valid, with {count} hardware {noun}.)")
+            lines.append(f" RESULT: VALID (All pins valid, with {count} hardware {noun}.)")
             lines.extend(_format_warning_section(result.warnings))
         else:
-            lines.append(" RESULT: SAT (All pins valid! No hardware conflicts detected.)")
+            lines.append(" RESULT: VALID (All pins valid! No hardware conflicts detected.)")
         return "\n".join(lines)
 
-    lines.append(" RESULT: UNSAT (Hardware conflicts detected!)")
+    if result.repair_possible:
+        lines.append(" RESULT: INVALID — Repairable (Z3 MaxSMT: SAT)")
+    else:
+        lines.append(" RESULT: INVALID — Unsolvable (Z3 MaxSMT: UNSAT)")
+    lines.extend([
+        "\nConflicts:",
+        *(f"  - {conflict}" for conflict in result.conflicts),
+    ])
+    lines.extend(_format_repair_section(board, project, result))
     if result.warnings:
         lines.extend(_format_warning_section(result.warnings))
-    lines.extend([
-        "\n--- COPY THIS PROMPT BACK TO YOUR AI (LLM-MODULO) ---\n",
-        f"Your C++ code for the {board.mcu} contains the following hardware errors:",
-        *(f"  - {conflict}" for conflict in result.conflicts),
-        *_format_repair_section(board, project, result),
-        "\n-----------------------------------------------------",
-    ])
     return "\n".join(lines)
 
 
 def _format_warning_section(warnings: tuple[str, ...]) -> list[str]:
-    """Build non-blocking hardware advisory lines (e.g. boot/strapping pin notices)."""
+    """Build non-blocking advisory lines (strapping pins and unresolved dynamic expressions)."""
     if not warnings:
         return []
     return [
@@ -132,14 +191,15 @@ def _format_repair_section(
     project: ParsedProject,
     result: ValidationResult,
 ) -> list[str]:
-    """Build the Z3 repair lines showing which pins to keep and which to change."""
+    """Build the Z3 repair lines showing which pins to change and which remain unchanged."""
     if not result.repair_possible:
         return [
-            f"\nNo valid pin assignment exists on {board.mcu}: "
-            "the requested pins exceed available hardware capabilities."
+            "\nZ3 Verified Repair:",
+            f"  - No valid pin assignment exists on {board.mcu}: "
+            "the requested pins exceed available hardware capabilities.",
         ]
 
-    lines = ["\nPlease regenerate the code using this exact Z3-verified pin assignment:"]
+    lines = ["\nZ3 Verified Repair (minimal changes):"]
     for req in project.requests:
         new_pin = result.suggested_pins[req.name]
         if req.pin == new_pin:
@@ -177,6 +237,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         action="append",
         default=[],
         help="Additional header directory to scan alongside the source path (repeatable).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit a structured JSON report for coding agents and CI pipelines.",
     )
     parser.add_argument(
         "--list-boards",
