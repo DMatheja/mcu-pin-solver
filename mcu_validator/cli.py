@@ -8,6 +8,7 @@ Ties together `board.py`, `parser.py`, and `solver.py`.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 from collections.abc import Sequence
@@ -27,6 +28,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         1 = INVALID (hardware conflict detected — stops PlatformIO builds)
         2 = Input or configuration error (missing path, unknown board, invalid board JSON)
     """
+    _configure_utf8_stdio()
     args = _parse_args(argv)
     boards_dir = Path(args.boards_dir) if args.boards_dir else BOARDS_DIR
 
@@ -288,6 +290,13 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         version=f"%(prog)s {__version__}",
     )
     return parser.parse_args(argv)
+
+
+def _configure_utf8_stdio() -> None:
+    """Force UTF-8 stdout/stderr so non-ASCII report characters never break Windows pipes."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 if __name__ == "__main__":

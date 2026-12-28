@@ -18,9 +18,15 @@ from mcu_validator import __version__  # noqa: E402
 from mcu_validator.cli import validate_path  # noqa: E402
 
 
-def _run_cli(*args: str, strict_warnings: bool = False) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    *args: str,
+    strict_warnings: bool = False,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT_DIR), env.get("PYTHONPATH")]))
+    if extra_env:
+        env.update(extra_env)
     cmd = [sys.executable]
     if strict_warnings:
         cmd.extend(["-W", "error"])
@@ -218,6 +224,15 @@ class CliTests(unittest.TestCase):
             self.assertEqual(data["status"], "INVALID")
             self.assertEqual(data["repair_status"], "NOT_APPLICABLE")
             self.assertFalse(data["repair_possible"])
+
+    def test_utf8_output_under_cp1252_io_encoding(self) -> None:
+        proc = _run_cli(
+            "tests/scenarios/00_flash_and_wifi_conflict.cpp",
+            "esp32-c3",
+            extra_env={"PYTHONIOENCODING": "cp1252"},
+        )
+        self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
+        self.assertIn("RESULT: INVALID — Repairable (Z3 MaxSMT: SAT)", proc.stdout)
 
 
 if __name__ == "__main__":
