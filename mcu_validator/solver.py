@@ -34,6 +34,7 @@ class ValidationResult:
     suggested_pins: dict[str, int]  # Signal name -> verified GPIO number
     repair_possible: bool = True    # False only when no valid assignment fits on this MCU
     warnings: tuple[str, ...] = ()  # Non-blocking hardware advisories (e.g. strapping pins)
+    solver_ran: bool = False        # True when Z3 MaxSMT was invoked to check repairability
 
 
 @dataclass(frozen=True)
@@ -48,8 +49,16 @@ class _ActiveRestrictions:
 # Top-level orchestrator (read this first!)
 # ---------------------------------------------------------------------------
 
-def validate(project: ParsedProject, board: BoardSpec) -> ValidationResult:
+def validate(
+    project: ParsedProject,
+    board: BoardSpec,
+    *,
+    strict: bool = False,
+) -> ValidationResult:
     """Check whether all pin requests fit `board`, and compute a Z3-verified fix if not.
+
+    When `strict=True`, boot/strapping pins are treated as hard conflicts that Z3 avoids
+    and unresolved dynamic pin expressions fail validation without invoking Z3.
 
     Raises:
         ValueError: If two `PinRequest` objects in `project.requests` share the same `.name`.
@@ -57,9 +66,12 @@ def validate(project: ParsedProject, board: BoardSpec) -> ValidationResult:
     _ensure_unique_request_names(project.requests)
 
     restrictions = _active_restrictions(project.active_resources, board)
-    conflicts = _find_conflicts(project.requests, board, restrictions)
+    conflicts = _find_conflicts(project.requests, board, restrictions, strict=strict)
+    unresolved_conflicts = (
+        [f"Strict mode: {msg}" for msg in project.unresolved_expressions] if strict else []
+    )
 
-    if not conflicts:
+    if not conflicts and not unresolved_conflicts:
         kept = {req.name: req.pin for req in project.requests}
         warnings = [
             *_find_strapping_warnings(project.requests, board, restrictions),
@@ -70,24 +82,41 @@ def validate(project: ParsedProject, board: BoardSpec) -> ValidationResult:
             conflicts=(),
             suggested_pins=kept,
             warnings=tuple(warnings),
+            solver_ran=False,
         )
 
-    suggested = _solve_reassignment(project.requests, board, restrictions)
-    warnings = [
-        *_find_strapping_warnings(
-            project.requests,
-            board,
-            restrictions,
-            assigned_pins=suggested,
-        ),
-        *project.unresolved_expressions,
-    ]
+    if not conflicts and unresolved_conflicts:
+        return ValidationResult(
+            is_valid=False,
+            conflicts=tuple(unresolved_conflicts),
+            suggested_pins={req.name: req.pin for req in project.requests},
+            repair_possible=False,
+            warnings=(),
+            solver_ran=False,
+        )
+
+    suggested = _solve_reassignment(project.requests, board, restrictions, strict=strict)
+    all_conflicts = [*conflicts, *unresolved_conflicts]
+    warnings = (
+        []
+        if strict
+        else [
+            *_find_strapping_warnings(
+                project.requests,
+                board,
+                restrictions,
+                assigned_pins=suggested,
+            ),
+            *project.unresolved_expressions,
+        ]
+    )
     return ValidationResult(
         is_valid=False,
-        conflicts=tuple(conflicts),
+        conflicts=tuple(all_conflicts),
         suggested_pins=suggested or {},
         repair_possible=suggested is not None,
         warnings=tuple(warnings),
+        solver_ran=True,
     )
 
 
@@ -123,13 +152,17 @@ def _find_conflicts(
     requests: tuple[PinRequest, ...],
     board: BoardSpec,
     restrictions: _ActiveRestrictions,
+    *,
+    strict: bool = False,
 ) -> list[str]:
     """Validate every requested pin against the board and collect all conflict messages."""
     conflicts: list[str] = []
     seen_on_pin: dict[int, list[PinRequest]] = {}
 
     for req in requests:
-        conflicts.extend(_check_single_pin(req, seen_on_pin.get(req.pin, ()), board, restrictions))
+        conflicts.extend(
+            _check_single_pin(req, seen_on_pin.get(req.pin, ()), board, restrictions, strict=strict)
+        )
         if req.pin in board.pins:
             seen_on_pin.setdefault(req.pin, []).append(req)
 
@@ -141,6 +174,8 @@ def _check_single_pin(
     previous_on_pin: Sequence[PinRequest],
     board: BoardSpec,
     restrictions: _ActiveRestrictions,
+    *,
+    strict: bool = False,
 ) -> list[str]:
     """Run all hardware checks for one `PinRequest`."""
     label = _pin_label(req)
@@ -161,6 +196,10 @@ def _check_single_pin(
     if req.pin in restrictions.forbidden_pins:
         errors.append(f"{label}: {restrictions.forbidden_pins[req.pin]}")
         return errors
+
+    if strict and spec.strapping:
+        detail = _strapping_detail(spec.note)
+        errors.append(f"{label}: {detail}. Disallowed in --strict mode.")
 
     errors.extend(_check_capabilities(req, spec.capabilities, board, restrictions.forbidden_caps))
     return errors
@@ -223,13 +262,15 @@ def _solve_reassignment(
     requests: tuple[PinRequest, ...],
     board: BoardSpec,
     restrictions: _ActiveRestrictions,
+    *,
+    strict: bool = False,
 ) -> dict[str, int] | None:
     """Ask Z3 MaxSMT for a valid pin assignment changing as few pins as possible."""
     opt = Optimize()
     z3_vars: list[ArithRef] = []
 
     for idx, req in enumerate(requests):
-        allowed = _allowed_pins_for(req, board, restrictions)
+        allowed = _allowed_pins_for(req, board, restrictions, strict=strict)
         if not allowed:
             return None  # Impossible: zero pins on this chip can satisfy this signal
         var = Int(f"pin_{idx}")
@@ -248,12 +289,15 @@ def _allowed_pins_for(
     req: PinRequest,
     board: BoardSpec,
     restrictions: _ActiveRestrictions,
+    *,
+    strict: bool = False,
 ) -> list[int]:
     """List every physical GPIO number on `board` that can legally host `req`."""
     return [
         pin_num
         for pin_num, spec in board.pins.items()
         if not spec.reserved
+        and not (strict and spec.strapping)
         and pin_num not in restrictions.forbidden_pins
         and all(
             (board.expand_capability(cap) - restrictions.forbidden_caps.keys()) & spec.capabilities

@@ -75,6 +75,9 @@ if not env.get("_MCU_VALIDATOR_RAN"):
     cmd = [python_cmd, "-m", "mcu_validator.cli", str(src_dir), board_id]
     if include_dir.is_dir():
         cmd.extend(["--include-dir", str(include_dir)])
+    strict_opt = str(env.GetProjectOption("custom_mcu_validator_strict", "false")).strip().lower()
+    if strict_opt in {"1", "true", "yes", "on"}:
+        cmd.append("--strict")
 
     print(f"\n>>> [MCU-Validator] Checking hardware constraints for board '{board_id}'...")
     result = subprocess.run(cmd, env=run_env)

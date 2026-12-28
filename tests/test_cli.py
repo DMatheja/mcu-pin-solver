@@ -102,6 +102,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("Warnings (non-blocking):", proc.stdout)
         self.assertIn("STATUS_LED (GPIO 8", proc.stdout)
         self.assertIn("Strapping pin", proc.stdout)
+        self.assertIn("--strict", proc.stdout)
 
     def test_omits_warnings_section_when_no_strapping_pins_used(self) -> None:
         proc = _run_cli("tests/scenarios/01_valid_sketch.cpp", "esp32-c3")
@@ -177,6 +178,46 @@ class CliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
             self.assertIn("Warnings (non-blocking):", proc.stdout)
             self.assertIn("pins[i]", proc.stdout)
+            self.assertIn("--strict", proc.stdout)
+
+    def test_strict_flag_rejects_and_repairs_strapping_pin(self) -> None:
+        from mcu_validator import load_board
+
+        board = load_board("esp32-c3")
+        proc_text = _run_cli("src/main.cpp", "esp32-c3", "--strict")
+        self.assertEqual(proc_text.returncode, 1, msg=proc_text.stdout + proc_text.stderr)
+        self.assertIn("RESULT: INVALID — Repairable (Z3 MaxSMT: SAT)", proc_text.stdout)
+        self.assertIn("Disallowed in --strict mode", proc_text.stdout)
+
+        proc_json = _run_cli("src/main.cpp", "esp32-c3", "--strict", "--json")
+        self.assertEqual(proc_json.returncode, 1, msg=proc_json.stderr)
+        data = json.loads(proc_json.stdout)
+        self.assertTrue(data["strict"])
+        self.assertEqual(data["status"], "INVALID")
+        self.assertEqual(data["repair_status"], "SAT")
+        new_pin = data["suggested_pins"]["STATUS_LED"]
+        self.assertNotEqual(new_pin, 8)
+        self.assertFalse(board.pins[new_pin].strapping)
+
+    def test_strict_flag_rejects_unresolved_dynamic_pin_without_unsat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sketch = Path(tmp) / "dynamic.cpp"
+            sketch.write_text(
+                "void setup() { int pins[] = {12}; int i = 0; pinMode(pins[i], OUTPUT); }\n",
+                encoding="utf-8",
+            )
+            proc_text = _run_cli(str(sketch), "esp32-c3", "--strict")
+            self.assertEqual(proc_text.returncode, 1, msg=proc_text.stdout + proc_text.stderr)
+            self.assertIn("Strict mode:", proc_text.stdout)
+            self.assertNotIn("Z3 MaxSMT: UNSAT", proc_text.stdout)
+
+            proc_json = _run_cli(str(sketch), "esp32-c3", "--strict", "--json")
+            self.assertEqual(proc_json.returncode, 1, msg=proc_json.stderr)
+            data = json.loads(proc_json.stdout)
+            self.assertTrue(data["strict"])
+            self.assertEqual(data["status"], "INVALID")
+            self.assertEqual(data["repair_status"], "NOT_APPLICABLE")
+            self.assertFalse(data["repair_possible"])
 
 
 if __name__ == "__main__":

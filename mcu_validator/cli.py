@@ -45,6 +45,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             boards_dir=boards_dir,
             include_dirs=args.include_dir,
             as_json=args.json,
+            strict=args.strict,
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
         if args.json:
@@ -64,14 +65,15 @@ def validate_path(
     boards_dir: Path = BOARDS_DIR,
     include_dirs: Sequence[str | Path] = (),
     as_json: bool = False,
+    strict: bool = False,
 ) -> tuple[ValidationResult, str]:
     """Run the full 4-stage validation pipeline on a file or project folder."""
     board = load_board(board_id, boards_dir=boards_dir)
     project = parse_cpp(target, board, include_dirs=include_dirs)
-    result = validate(project, board)
+    result = validate(project, board, strict=strict)
     if as_json:
-        return result, format_json_report(target, board, project, result)
-    return result, format_report(target, board, project, result)
+        return result, format_json_report(target, board, project, result, strict=strict)
+    return result, format_report(target, board, project, result, strict=strict)
 
 
 def format_json_report(
@@ -79,23 +81,31 @@ def format_json_report(
     board: BoardSpec,
     project: ParsedProject,
     result: ValidationResult,
+    *,
+    strict: bool = False,
 ) -> str:
     """Format a validation result as deterministic machine-readable JSON for agents and CI."""
     changes = [
         {"name": req.name, "from": req.pin, "to": result.suggested_pins[req.name]}
         for req in project.requests
-        if result.repair_possible
+        if result.solver_ran
+        and result.repair_possible
         and req.name in result.suggested_pins
         and result.suggested_pins[req.name] != req.pin
     ]
     repair_status = (
         "NOT_NEEDED"
         if result.is_valid
-        else ("SAT" if result.repair_possible else "UNSAT")
+        else (
+            "NOT_APPLICABLE"
+            if not result.solver_ran
+            else ("SAT" if result.repair_possible else "UNSAT")
+        )
     )
     payload = {
         "target": str(target),
         "mcu": board.mcu,
+        "strict": strict,
         "status": "VALID" if result.is_valid else "INVALID",
         "repair_status": repair_status,
         "is_valid": result.is_valid,
@@ -124,6 +134,8 @@ def format_report(
     board: BoardSpec,
     project: ParsedProject,
     result: ValidationResult,
+    *,
+    strict: bool = False,
 ) -> str:
     """Format a neutral, structured validation report readable by humans and coding agents."""
     modules = ", ".join(project.active_resources) if project.active_resources else "none"
@@ -141,14 +153,25 @@ def format_report(
             lines.append(
                 " RESULT: VALID (Warning: 0 pin assignments were detected in the scanned files.)"
             )
-            lines.extend(_format_warning_section(result.warnings))
+            lines.extend(_format_warning_section(result.warnings, strict=strict))
         elif result.warnings:
             count = len(result.warnings)
             noun = "warning" if count == 1 else "warnings"
             lines.append(f" RESULT: VALID (All pins valid, with {count} hardware {noun}.)")
-            lines.extend(_format_warning_section(result.warnings))
+            lines.extend(_format_warning_section(result.warnings, strict=strict))
         else:
             lines.append(" RESULT: VALID (All pins valid! No hardware conflicts detected.)")
+        return "\n".join(lines)
+
+    if not result.solver_ran:
+        lines.append(
+            " RESULT: INVALID (Strict mode: unresolved dynamic pin expressions "
+            "cannot be statically verified.)"
+        )
+        lines.extend([
+            "\nConflicts:",
+            *(f"  - {conflict}" for conflict in result.conflicts),
+        ])
         return "\n".join(lines)
 
     if result.repair_possible:
@@ -161,18 +184,21 @@ def format_report(
     ])
     lines.extend(_format_repair_section(board, project, result))
     if result.warnings:
-        lines.extend(_format_warning_section(result.warnings))
+        lines.extend(_format_warning_section(result.warnings, strict=strict))
     return "\n".join(lines)
 
 
-def _format_warning_section(warnings: tuple[str, ...]) -> list[str]:
+def _format_warning_section(warnings: tuple[str, ...], *, strict: bool = False) -> list[str]:
     """Build non-blocking advisory lines (strapping pins and unresolved dynamic expressions)."""
     if not warnings:
         return []
-    return [
+    lines = [
         "\nWarnings (non-blocking):",
         *(f"  - {warning}" for warning in warnings),
     ]
+    if not strict:
+        lines.append("  Tip: Re-run with --strict to treat warnings as build-blocking errors.")
+    return lines
 
 
 def _format_pin_summary(project: ParsedProject) -> str:
@@ -242,6 +268,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--json",
         action="store_true",
         help="Emit a structured JSON report for coding agents and CI pipelines.",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help=(
+            "Treat hardware warnings (strapping pins, unresolved dynamic pins) "
+            "as build-blocking errors."
+        ),
     )
     parser.add_argument(
         "--list-boards",

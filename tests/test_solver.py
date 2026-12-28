@@ -229,6 +229,49 @@ class SolverTests(unittest.TestCase):
         self.assertNotEqual(res_moved.suggested_pins["BAD_ADC"], 8)
         self.assertEqual(res_moved.warnings, ())
 
+    def test_strict_mode_treats_strapping_pin_as_conflict_and_repairs_it(self) -> None:
+        board = load_board("esp32-c3")
+        project = ParsedProject(
+            requests=(PinRequest("STATUS_LED", 8, frozenset({"gpio"})),),
+            active_resources=(),
+        )
+        result = validate(project, board, strict=True)
+        self.assertFalse(result.is_valid)
+        self.assertTrue(result.solver_ran)
+        self.assertTrue(result.repair_possible)
+        self.assertEqual(result.warnings, ())
+        self.assertTrue(any("Disallowed in --strict mode" in c for c in result.conflicts))
+        new_pin = result.suggested_pins["STATUS_LED"]
+        self.assertNotEqual(new_pin, 8)
+        self.assertFalse(board.pins[new_pin].strapping)
+
+    def test_strict_mode_proves_unsat_when_only_strapping_pin_remains(self) -> None:
+        board = load_board("esp32-c3")
+        # ESP32-C3 with Wi-Fi has 5 ADC1 pins (GPIO 0..4), and GPIO 2 is a strapping pin.
+        project = ParsedProject(
+            requests=tuple(PinRequest(f"S{i}", i, frozenset({"adc"})) for i in range(5)),
+            active_resources=("wifi",),
+        )
+        result = validate(project, board, strict=True)
+        self.assertFalse(result.is_valid)
+        self.assertTrue(result.solver_ran)
+        self.assertFalse(result.repair_possible)
+        self.assertEqual(result.suggested_pins, {})
+
+    def test_strict_mode_fails_on_unresolved_expressions_without_running_z3(self) -> None:
+        board = load_board("esp32-c3")
+        project = ParsedProject(
+            requests=(PinRequest("LED", 3, frozenset({"gpio"})),),
+            active_resources=(),
+            unresolved_expressions=("pinMode(pins[i], OUTPUT) (sketch.cpp:2)",),
+        )
+        result = validate(project, board, strict=True)
+        self.assertFalse(result.is_valid)
+        self.assertFalse(result.solver_ran)
+        self.assertFalse(result.repair_possible)
+        self.assertEqual(result.warnings, ())
+        self.assertTrue(any("Strict mode:" in c and "pins[i]" in c for c in result.conflicts))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

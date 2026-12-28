@@ -61,7 +61,7 @@ lib_deps =
 extra_scripts = pre:.pio/libdeps/$PIOENV/mcu-pin-solver/pio_hook.py
 ```
 
-*(For ESP32-S3 use `board = esp32-s3-devkitc-1`. Remove `build_flags` if your board uses an external USB-UART bridge chip.)*
+*(For ESP32-S3 use `board = esp32-s3-devkitc-1`. Remove `build_flags` if your board uses an external USB-UART bridge chip. Add `custom_mcu_validator_strict = true` to treat strapping and unresolved dynamic pin warnings as build-blocking errors.)*
 
 Run `pio pkg install` once on a fresh project, then click **Build (`✓`)**. Python dependencies (`z3-solver`, `tree-sitter`, `tree-sitter-cpp`) install automatically on first run.
 
@@ -91,6 +91,7 @@ Useful options:
 ```bash
 mcu-validate path/to/sketch.cpp esp32-s3           # Validate a single file
 mcu-validate src esp32-c3 --json                   # Emit machine-readable JSON for coding agents / CI
+mcu-validate src esp32-c3 --strict                 # Treat strapping & dynamic pin warnings as errors
 mcu-validate src ./my_custom_board.json            # Use a custom board JSON file directly
 mcu-validate src esp32-c3 --boards-dir ./boards    # Load boards from a custom folder
 mcu-validate firmware esp32-c3 --include-dir inc   # Include an extra header directory
@@ -115,6 +116,8 @@ python tests/run_tests.py
 Non-blocking advisories (`Warnings (non-blocking):`) keep exit code `0` for valid designs and surface:
 - **Boot/strapping pins** (e.g. ESP32-C3 GPIO `2, 8, 9`), and
 - **Unresolved dynamic pin expressions** (e.g. `pins[i + 1]` or `base + offset`) that cannot be verified statically.
+
+Pass `--strict` (or set `custom_mcu_validator_strict = true` in `platformio.ini`) to promote both warning classes to build-blocking errors (`INVALID`). In `--strict` mode, strapping-pin violations are passed to Z3 MaxSMT to compute a non-strapping alternative (`SAT` / `UNSAT`); unresolved dynamic pin expressions fail without invoking Z3 (`repair_status: "NOT_APPLICABLE"` in JSON).
 
 ---
 
