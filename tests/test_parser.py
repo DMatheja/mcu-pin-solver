@@ -15,7 +15,7 @@ from mcu_validator import load_board, parse_cpp, validate  # noqa: E402
 
 
 class ParserTests(unittest.TestCase):
-    """Tests for AST extraction, filtering, naming heuristics, and edge cases."""
+    """Tests for AST extraction, filtering, and edge cases."""
 
     def _parse_snippet(self, code: str, board_id: str = "esp32-c3"):
         with tempfile.TemporaryDirectory() as tmp:
@@ -137,12 +137,11 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(result.is_valid)
         self.assertTrue(result.repair_possible)
 
-    def test_name_inference_recognizes_bus_pins_with_pin_suffix(self) -> None:
+    def test_ignores_unused_constants_without_api_calls(self) -> None:
         code = """
         #define OLED_SDA_PIN 6
         #define BME280_SDA_PIN 6
         #define OLED_SCL_PIN 7
-        #define BME280_SCL_PIN 7
         #define SPI_MOSI_PIN 4
         #define UART_RX_PIN 20
         #define PIN_STATUS_LED 3
@@ -150,16 +149,7 @@ class ParserTests(unittest.TestCase):
         void setup() {}
         """
         _, project, result = self._parse_snippet(code)
-        by_name = {r.name: r for r in project.requests}
-        self.assertEqual(by_name["OLED_SDA_PIN"].capabilities, frozenset({"i2c"}))
-        self.assertEqual(by_name["OLED_SDA_PIN"].bus_group, "Wire:sda")
-        self.assertEqual(by_name["BME280_SDA_PIN"].bus_group, "Wire:sda")
-        self.assertEqual(by_name["oledSdaPin"].bus_group, "Wire:sda")
-        self.assertEqual(by_name["OLED_SCL_PIN"].bus_group, "Wire:scl")
-        self.assertEqual(by_name["SPI_MOSI_PIN"].capabilities, frozenset({"spi"}))
-        self.assertEqual(by_name["SPI_MOSI_PIN"].bus_group, "SPI:mosi")
-        self.assertEqual(by_name["UART_RX_PIN"].capabilities, frozenset({"uart"}))
-        self.assertEqual(by_name["PIN_STATUS_LED"].capabilities, frozenset({"gpio"}))
+        self.assertEqual(project.requests, ())
         self.assertTrue(result.is_valid, msg=f"Unexpected conflicts: {result.conflicts}")
 
     def test_serial1_only_checks_rx_tx_pins_not_baud_rate(self) -> None:

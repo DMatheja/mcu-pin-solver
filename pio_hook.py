@@ -21,15 +21,47 @@ REQUIRED_PACKAGES = (
 )
 
 
-def _resolve_hook_dir() -> Path:
-    """Locate this hook's directory (SCons runs via exec(), so __file__ may be absent)."""
+# ---------------------------------------------------------------------------
+# Level 1: Top-level PlatformIO pre-build entry point (strict UML flow)
+# ---------------------------------------------------------------------------
+
+def _run_prebuild_validation() -> None:
+    """Run the MCU pin validator once before PlatformIO starts compiling."""
+    if env.get("_MCU_VALIDATOR_RAN"):
+        return
+    env["_MCU_VALIDATOR_RAN"] = True
+
+    hook_dir, board_id, python_cmd = _load_build_context()
+    if not _ensure_dependencies(python_cmd):
+        env.Exit(1)
+
+    exit_code = _execute_validator(python_cmd, hook_dir, board_id)
+    _handle_validator_exit(exit_code)
+
+
+# ---------------------------------------------------------------------------
+# Level 2: Build context, dependency setup & validator execution
+# ---------------------------------------------------------------------------
+
+def _load_build_context() -> tuple[Path, str, str]:
+    """Resolve hook directory, target board ID, and Python executable for the validator."""
     script_file = globals().get("__file__")
     if script_file:
-        return Path(script_file).resolve().parent
-    frame = inspect.currentframe()
-    if frame is None:
-        raise RuntimeError("Could not determine pio_hook.py directory.")
-    return Path(inspect.getfile(frame)).resolve().parent
+        hook_dir = Path(script_file).resolve().parent
+    else:
+        # SCons runs hooks via exec(), so __file__ may be absent.
+        frame = inspect.currentframe()
+        if frame is None:
+            raise RuntimeError("Could not determine pio_hook.py directory.")
+        hook_dir = Path(inspect.getfile(frame)).resolve().parent
+
+    board_id = str(env.GetProjectOption("board", "")).strip()
+    if not board_id:
+        print("\n>>> BUILD STOPPED: No 'board' configured in platformio.ini.\n")
+        env.Exit(1)
+    # On Windows, prefer the system `py` launcher instead of modifying PlatformIO's private penv.
+    python_cmd = shutil.which("py") or sys.executable
+    return hook_dir, board_id, python_cmd
 
 
 def _ensure_dependencies(python_cmd: str) -> bool:
@@ -54,19 +86,10 @@ def _ensure_dependencies(python_cmd: str) -> bool:
     return True
 
 
-# PlatformIO may evaluate extra_scripts more than once per build; only validate once.
-if not env.get("_MCU_VALIDATOR_RAN"):
-    env["_MCU_VALIDATOR_RAN"] = True
-
-    hook_dir = _resolve_hook_dir()
-    board_id = env.GetProjectOption("board", "esp32-c3")
+def _execute_validator(python_cmd: str, hook_dir: Path, board_id: str) -> int:
+    """Invoke `mcu_validator.cli` with PlatformIO project paths and return its exit code."""
     src_dir = Path(env.subst("$PROJECT_SRC_DIR"))
     include_dir = Path(env.subst("$PROJECT_INCLUDE_DIR"))
-
-    # On Windows, prefer the system `py` launcher instead of modifying PlatformIO's private penv.
-    python_cmd = shutil.which("py") or sys.executable
-    if not _ensure_dependencies(python_cmd):
-        env.Exit(1)
 
     run_env = os.environ.copy()
     existing_py_path = run_env.get("PYTHONPATH", "")
@@ -81,15 +104,23 @@ if not env.get("_MCU_VALIDATOR_RAN"):
 
     print(f"\n>>> [MCU-Validator] Checking hardware constraints for board '{board_id}'...")
     result = subprocess.run(cmd, env=run_env)
+    return result.returncode
 
-    if result.returncode == 1:
+
+def _handle_validator_exit(returncode: int) -> None:
+    """Translate the validator exit code into a PlatformIO status message and build gate."""
+    if returncode == 1:
         print("\n>>> BUILD STOPPED: Fix the hardware pin conflicts in your C++ code first!\n")
         env.Exit(1)
-    elif result.returncode != 0:
+    elif returncode != 0:
         print(
             "\n>>> BUILD STOPPED: MCU-Validator configuration/input error "
-            f"(exit code {result.returncode}).\n"
+            f"(exit code {returncode}).\n"
         )
         env.Exit(1)
 
     print("\n>>> [MCU-Validator] Hardware validation passed (VALID). Starting compiler...\n")
+
+
+# PlatformIO may evaluate extra_scripts more than once per build; guarded inside the function.
+_run_prebuild_validation()

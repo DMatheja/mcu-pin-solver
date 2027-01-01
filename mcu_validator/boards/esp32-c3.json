@@ -1,6 +1,8 @@
 {
   "mcu": "ESP32-C3",
   "description": "Espressif ESP32-C3 (RISC-V, Single-Core, Wi-Fi/BLE)",
+  "api_profile": "arduino-esp32",
+  "scarce_capabilities": ["adc", "adc1", "adc2", "usb"],
   "pins": {
     "0":  { "capabilities": ["gpio", "adc1", "pwm", "i2c", "spi", "uart"], "strapping": false, "reserved": false },
     "1":  { "capabilities": ["gpio", "adc1", "pwm", "i2c", "spi", "uart"], "strapping": false, "reserved": false },

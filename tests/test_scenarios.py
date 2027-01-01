@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -116,6 +118,76 @@ class ScenarioTests(unittest.TestCase):
         self.assertFalse(result.is_valid)
         self.assertEqual(len(result.conflicts), 2)
         self.assertIn("wifi", project.active_resources)
+
+    def test_alien_andromeda_mcu_glorp_schlorp_end_to_end(self) -> None:
+        board_profile = {
+            "mcu": "ANDROMEDA-X9",
+            "description": "Hypothetical alien MCU proving 100% data-driven verification",
+            "pins": {
+                "0": {"capabilities": ["glorp_a", "zorb"]},
+                "1": {"capabilities": ["glorp_b", "zorb"]},
+                "2": {"capabilities": ["zorb"]},
+                "3": {"capabilities": ["zorb", "hyperbus"]},
+                "4": {"capabilities": ["zorb", "hyperbus"]},
+                "5": {"capabilities": [], "reserved": True, "note": "Quantum core rail"},
+            },
+            "capability_aliases": {"glorp": ["glorp_a", "glorp_b"]},
+            "shared_capabilities": ["hyperbus"],
+            "scarce_capabilities": ["glorp", "glorp_a", "glorp_b"],
+            "resource_triggers": {"schlorp": ["SchlorpRadio.ignite"]},
+            "conflict_rules": [
+                {
+                    "id": "SCHLORP_BLOCKS_GLORP_B",
+                    "when_resource_active": "schlorp",
+                    "forbidden_capability": "glorp_b",
+                    "reason": "Glorp bank B interferes with active Schlorp transceiver.",
+                }
+            ],
+            "api_rules": [
+                {"pattern": "^glorpFire$", "args": [{"index": 0, "capability": "glorp"}]},
+                {"pattern": "^zorbToggle$", "args": [{"index": 0, "capability": "zorb"}]},
+                {
+                    "pattern": "^(HyperBus\\d*)\\.link$",
+                    "min_args": 2,
+                    "args": [
+                        {"index": 0, "capability": "hyperbus", "bus_group": "{1}:tx"},
+                        {"index": 1, "capability": "hyperbus", "bus_group": "{1}:rx"},
+                    ],
+                },
+            ],
+        }
+        sketch = """
+        const int GLORP_EMITTER = 1;
+        const int ZORB_BEACON = 5;
+        const int LINK_TX = 3;
+        const int LINK_RX = 4;
+
+        void boot() {
+            SchlorpRadio.ignite();
+            glorpFire(GLORP_EMITTER);
+            zorbToggle(ZORB_BEACON);
+            HyperBus.link(LINK_TX, LINK_RX);
+        }
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            board_file = Path(tmp) / "andromeda-x9.json"
+            cpp_file = Path(tmp) / "beacon.cpp"
+            board_file.write_text(json.dumps(board_profile), encoding="utf-8")
+            cpp_file.write_text(sketch, encoding="utf-8")
+
+            board = load_board(str(board_file))
+            project = parse_cpp(cpp_file, board)
+            result = validate(project, board)
+
+            self.assertEqual(project.active_resources, ("schlorp",))
+            self.assertFalse(result.is_valid)
+            self.assertTrue(result.repair_possible)
+            self.assertEqual(result.suggested_pins["GLORP_EMITTER"], 0)
+            self.assertEqual(result.suggested_pins["ZORB_BEACON"], 2)
+            self.assertEqual(result.suggested_pins["LINK_TX"], 3)
+            self.assertEqual(result.suggested_pins["LINK_RX"], 4)
+            recheck = _revalidate_suggestion(project, result.suggested_pins, board)
+            self.assertTrue(recheck.is_valid, msg=f"Unexpected conflicts: {recheck.conflicts}")
 
 
 if __name__ == "__main__":

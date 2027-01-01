@@ -1,0 +1,45 @@
+{
+  "api_profile": "arduino-esp32",
+  "description": "Arduino / ESP32 C++ pin API bindings",
+  "pin_var_types": ["byte"],
+  "api_rules": [
+    { "pattern": "^pinMode$", "args": [{ "index": 0, "capability": "gpio" }] },
+    { "pattern": "^digitalWrite$", "args": [{ "index": 0, "capability": "gpio" }] },
+    { "pattern": "^digitalRead$", "args": [{ "index": 0, "capability": "gpio" }] },
+    { "pattern": "^digitalPinToInterrupt$", "args": [{ "index": 0, "capability": "gpio" }] },
+    { "pattern": "^pulseIn$", "args": [{ "index": 0, "capability": "gpio" }] },
+    { "pattern": "^tone$", "args": [{ "index": 0, "capability": "gpio" }] },
+    { "pattern": "^noTone$", "args": [{ "index": 0, "capability": "gpio" }] },
+    { "pattern": "^analogRead$", "args": [{ "index": 0, "capability": "adc" }] },
+    { "pattern": "^analogReadMilliVolts$", "args": [{ "index": 0, "capability": "adc" }] },
+    { "pattern": "^analogWrite$", "args": [{ "index": 0, "capability": "pwm" }] },
+    { "pattern": "^ledcAttach$", "args": [{ "index": 0, "capability": "pwm" }] },
+    { "pattern": "^ledcAttachPin$", "args": [{ "index": 0, "capability": "pwm" }] },
+    {
+      "pattern": "^(Wire\\d*)\\.(?:begin|setPins)$",
+      "min_args": 2,
+      "args": [
+        { "index": 0, "capability": "i2c", "bus_group": "{1}:sda" },
+        { "index": 1, "capability": "i2c", "bus_group": "{1}:scl" }
+      ]
+    },
+    {
+      "pattern": "^(SPI\\d*)\\.begin$",
+      "min_args": 1,
+      "args": [
+        { "index": 0, "capability": "spi", "bus_group": "{1}:sck" },
+        { "index": 1, "capability": "spi", "bus_group": "{1}:miso" },
+        { "index": 2, "capability": "spi", "bus_group": "{1}:mosi" },
+        { "index": 3, "capability": "gpio" }
+      ]
+    },
+    {
+      "pattern": "^Serial\\d*\\.begin$",
+      "min_args": 3,
+      "args": [
+        { "index": 2, "capability": "uart" },
+        { "index": 3, "capability": "uart" }
+      ]
+    }
+  ]
+}

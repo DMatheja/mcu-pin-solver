@@ -46,7 +46,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 def validate_path(
     target: str | Path,
-    board_id: str = "esp32-c3",
+    board_id: str,
     *,
     boards_dir: Path = BOARDS_DIR,
     include_dirs: Sequence[str | Path] = (),
@@ -143,6 +143,12 @@ def _run_list_boards(boards_dir: Path, *, as_json: bool) -> int:
 def _run_validation(args: argparse.Namespace, boards_dir: Path) -> int:
     """Execute pin validation, print report or error, and return deterministic exit code."""
     try:
+        if not args.board:
+            available = ", ".join(list_boards(boards_dir)) or "none"
+            raise ValueError(
+                "No target board specified. Pass a board name or .json path "
+                f"(available: {available})."
+            )
         result, report = validate_path(
             args.path,
             args.board,
@@ -305,7 +311,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "board",
         nargs="?",
-        default="esp32-c3",
+        default=None,
         help="Target board name (matching a JSON in boards/) or direct path to a board .json file.",
     )
     parser.add_argument(
@@ -377,7 +383,10 @@ def _format_warning_section(warnings: tuple[str, ...], *, strict: bool = False) 
         *(f"  - {warning}" for warning in warnings),
     ]
     if not strict:
-        lines.append("  Tip: Re-run with --strict to treat warnings as build-blocking errors.")
+        lines.append(
+            "  Tip: Re-run with --strict (or set 'custom_mcu_validator_strict = true' "
+            "in platformio.ini) to treat warnings as build-blocking errors."
+        )
     return lines
 
 

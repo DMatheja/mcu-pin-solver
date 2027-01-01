@@ -147,6 +147,29 @@ class BoardSchemaValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid JSON"):
                 load_board(str(bad_json))
 
+    def test_rejects_invalid_api_rule_regex(self) -> None:
+        raw = {
+            "mcu": "TEST",
+            "pins": {},
+            "api_rules": [{"pattern": "[unclosed", "args": [{"index": 0, "capability": "x"}]}],
+        }
+        with self.assertRaisesRegex(ValueError, "invalid regex"):
+            BoardSpec.from_dict(raw)
+
+    def test_rejects_negative_api_rule_arg_index(self) -> None:
+        raw = {
+            "mcu": "TEST",
+            "pins": {},
+            "api_rules": [{"pattern": "^foo$", "args": [{"index": -1, "capability": "x"}]}],
+        }
+        with self.assertRaisesRegex(ValueError, "non-negative integer"):
+            BoardSpec.from_dict(raw)
+
+    def test_rejects_missing_api_profile(self) -> None:
+        raw = {"mcu": "TEST", "pins": {}, "api_profile": "does-not-exist-anywhere"}
+        with self.assertRaises(FileNotFoundError):
+            BoardSpec.from_dict(raw)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

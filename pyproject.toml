@@ -24,7 +24,7 @@ mcu-validate = "mcu_validator.cli:main"
 include = ["mcu_validator*"]
 
 [tool.setuptools.package-data]
-mcu_validator = ["boards/*.json"]
+mcu_validator = ["boards/*.json", "apis/*.json"]
 
 [tool.ruff]
 line-length = 100

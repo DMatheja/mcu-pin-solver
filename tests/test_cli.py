@@ -80,7 +80,13 @@ class CliTests(unittest.TestCase):
             boards_dir = Path(tmp) / "my_boards"
             boards_dir.mkdir()
             (boards_dir / "tiny-mcu.json").write_text(
-                json.dumps({"mcu": "TINY-MCU", "pins": {"3": {"capabilities": ["gpio"]}}}),
+                json.dumps(
+                    {
+                        "mcu": "TINY-MCU",
+                        "api_profile": "arduino-esp32",
+                        "pins": {"3": {"capabilities": ["gpio"]}},
+                    }
+                ),
                 encoding="utf-8",
             )
             sketch = Path(tmp) / "blink.cpp"
@@ -91,6 +97,13 @@ class CliTests(unittest.TestCase):
             proc = _run_cli(str(sketch), "tiny-mcu", "--boards-dir", str(boards_dir))
             self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
             self.assertIn("TINY-MCU", proc.stdout)
+            self.assertIn("Checked Pins   : 1", proc.stdout)
+
+    def test_missing_board_argument_exits_with_code_2(self) -> None:
+        proc = _run_cli("src/main.cpp")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("No target board specified", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_warns_clearly_when_zero_pins_detected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,6 +122,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("STATUS_LED (GPIO 8", proc.stdout)
         self.assertIn("Strapping pin", proc.stdout)
         self.assertIn("--strict", proc.stdout)
+        self.assertIn("custom_mcu_validator_strict = true", proc.stdout)
 
     def test_omits_warnings_section_when_no_strapping_pins_used(self) -> None:
         proc = _run_cli("tests/scenarios/01_valid_sketch.cpp", "esp32-c3")
@@ -185,6 +199,7 @@ class CliTests(unittest.TestCase):
             self.assertIn("Warnings (non-blocking):", proc.stdout)
             self.assertIn("pins[i]", proc.stdout)
             self.assertIn("--strict", proc.stdout)
+            self.assertIn("custom_mcu_validator_strict = true", proc.stdout)
 
     def test_strict_flag_rejects_and_repairs_strapping_pin(self) -> None:
         from mcu_validator import load_board

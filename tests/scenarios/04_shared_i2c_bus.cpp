@@ -10,6 +10,7 @@
 
 void setup() {
     Wire.begin(OLED_SDA, OLED_SCL);
+    Wire.begin(BME280_SDA, BME280_SCL);
     pinMode(STATUS_LED, OUTPUT);
 }
 
